@@ -275,10 +275,15 @@ class TaskStore:
             "snooze_slot": snooze_slot,
         }
         tmp_path = self.path.with_suffix(".tmp")
-        tmp_path.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-        tmp_path.replace(self.path)
+        try:
+            tmp_path.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            tmp_path.replace(self.path)
+        finally:
+            if tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
 
     def load(self) -> List[Task]:
         """Load only tasks from disk."""

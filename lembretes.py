@@ -164,6 +164,35 @@ def format_pt_date(today: datetime.date) -> str:
     return f"{weekday}, {today.day} de {month}"
 
 
+def build_weekday_selector(
+    selected_days: List[int] | None = None,
+) -> tuple[Gtk.Box, List[Gtk.ToggleButton]]:
+    """Build toggle pills for weekdays (Seg..Dom) + a 'Todos' quick button."""
+    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+    buttons: List[Gtk.ToggleButton] = []
+    active_set = set(selected_days or ALL_DAYS)
+    for idx, name in enumerate(DAY_NAMES_SHORT):
+        btn = Gtk.ToggleButton(label=name)
+        btn.get_style_context().add_class("day-pill")
+        btn.set_active(idx in active_set)
+        row.pack_start(btn, True, True, 0)
+        buttons.append(btn)
+
+    all_btn = Gtk.Button(label="Todos")
+    all_btn.connect(
+        "clicked",
+        lambda _b, btns=buttons: [b.set_active(True) for b in btns],
+    )
+    row.pack_end(all_btn, False, False, 0)
+    return row, buttons
+
+
+def extract_selected_days(buttons: List[Gtk.ToggleButton]) -> List[int]:
+    """Return selected weekday indices, defaulting to all days if none active."""
+    days = [i for i, b in enumerate(buttons) if b.get_active()]
+    return days or list(ALL_DAYS)
+
+
 def build_schedule_selector(
     available_schedules: List[str],
     selected_schedules: List[str] | None = None,
@@ -243,20 +272,8 @@ class TaskEditDialog(Gtk.Dialog):
         lbl_days = Gtk.Label(label="Dias da semana:", xalign=0)
         box.pack_start(lbl_days, False, False, 4)
 
-        days_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        self.day_buttons: List[Gtk.ToggleButton] = []
-        active_days = set(task.days or ALL_DAYS)
-        for idx, name in enumerate(DAY_NAMES_SHORT):
-            btn = Gtk.ToggleButton(label=name)
-            btn.get_style_context().add_class("day-pill")
-            btn.set_active(idx in active_days)
-            days_box.pack_start(btn, True, True, 0)
-            self.day_buttons.append(btn)
-        box.pack_start(days_box, False, False, 0)
-
-        btn_all = Gtk.Button(label="Selecionar todos os dias")
-        btn_all.connect("clicked", self._on_select_all)
-        box.pack_start(btn_all, False, False, 0)
+        days_row, self.day_buttons = build_weekday_selector(task.days)
+        box.pack_start(days_row, False, False, 0)
 
         lbl_sched = Gtk.Label(label="Horários de exibição:", xalign=0)
         box.pack_start(lbl_sched, False, False, 4)
@@ -269,16 +286,12 @@ class TaskEditDialog(Gtk.Dialog):
         self.set_default_response(Gtk.ResponseType.OK)
         self.show_all()
 
-    def _on_select_all(self, _btn: Gtk.Button) -> None:
-        for btn in self.day_buttons:
-            btn.set_active(True)
-
     def get_values(self) -> tuple[str, List[int], List[str]]:
         """Return the edited title, selected weekday indices, and display times."""
-        title = self.entry.get_text().strip()
-        days = [i for i, b in enumerate(self.day_buttons) if b.get_active()]
+        title = sanitize_title(self.entry.get_text())
+        days = extract_selected_days(self.day_buttons)
         schedule_times = extract_selected_schedules(self.schedule_buttons)
-        return title, (days or list(ALL_DAYS)), schedule_times
+        return title, days, schedule_times
 
 
 class LembretesWindow(Gtk.ApplicationWindow):
@@ -469,7 +482,7 @@ class LembretesWindow(Gtk.ApplicationWindow):
         entry_row.pack_end(add_btn, False, False, 0)
         add_body.pack_start(entry_row, False, False, 0)
 
-        days_row, self.new_day_buttons = self._build_weekday_selector()
+        days_row, self.new_day_buttons = build_weekday_selector()
         add_body.pack_start(days_row, False, False, 0)
 
         lbl_task_sched = Gtk.Label(label="Horários de exibição:", xalign=0)
@@ -519,7 +532,7 @@ class LembretesWindow(Gtk.ApplicationWindow):
         sched_input_row.pack_start(add_sched_btn, False, False, 0)
         sched_body.pack_start(sched_input_row, False, False, 0)
 
-        sched_days_row, self.sched_day_buttons = self._build_weekday_selector()
+        sched_days_row, self.sched_day_buttons = build_weekday_selector()
         sched_body.pack_start(sched_days_row, False, False, 0)
 
         self.schedules_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -857,36 +870,14 @@ class LembretesWindow(Gtk.ApplicationWindow):
         self.stack.set_visible_child_name("manage")
         self.nav_btn.set_label("Voltar à Checklist")
 
-    def _build_weekday_selector(
-        self,
-    ) -> tuple[Gtk.Box, List[Gtk.ToggleButton]]:
-        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        buttons: List[Gtk.ToggleButton] = []
-        for name in DAY_NAMES_SHORT:
-            btn = Gtk.ToggleButton(label=name)
-            btn.get_style_context().add_class("day-pill")
-            btn.set_active(True)
-            row.pack_start(btn, True, True, 0)
-            buttons.append(btn)
-
-        all_btn = Gtk.Button(label="Todos")
-        all_btn.connect("clicked", lambda _b, btns=buttons: self._set_all_days(btns))
-        row.pack_end(all_btn, False, False, 0)
-        return row, buttons
-
-    @staticmethod
-    def _set_all_days(buttons: List[Gtk.ToggleButton]) -> None:
-        for btn in buttons:
-            btn.set_active(True)
-
     def _on_boot_toggled(self, check: Gtk.CheckButton) -> None:
         self.config.open_on_boot = check.get_active()
         self._save_all_config()
 
     def _on_add_schedule(self, _btn: Gtk.Button) -> None:
         hhmm = f"{int(self.hour_spin.get_value()):02d}:{int(self.min_spin.get_value()):02d}"
-        days = [i for i, b in enumerate(self.sched_day_buttons) if b.get_active()]
-        slot = ScheduleSlot(time=hhmm, days=days or list(ALL_DAYS))
+        days = extract_selected_days(self.sched_day_buttons)
+        slot = ScheduleSlot(time=hhmm, days=days)
         self.config.schedules = [
             s for s in self.config.schedules if s.time != hhmm
         ]
@@ -908,7 +899,7 @@ class LembretesWindow(Gtk.ApplicationWindow):
         title = sanitize_title(self.new_task_entry.get_text())
         if not title:
             return
-        days = [i for i, b in enumerate(self.new_day_buttons) if b.get_active()]
+        days = extract_selected_days(self.new_day_buttons)
         schedule_times = extract_selected_schedules(
             self.new_task_schedule_buttons
         )

@@ -5,7 +5,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from lembretes import LembretesWindow
+from lembretes import (
+    LembretesWindow,
+    build_schedule_selector,
+    build_weekday_selector,
+    extract_selected_days,
+    extract_selected_schedules,
+)
 from scheduler import ScheduleChecker
 from storage import (
     ALL_DAYS,
@@ -221,6 +227,19 @@ class TestLembretesWindow(unittest.TestCase):
             self.assertFalse(win.sched_revealer.get_reveal_child())
             win.sched_toggle_btn.clicked()
             self.assertTrue(win.sched_revealer.get_reveal_child())
+
+    def test_selector_helpers(self) -> None:
+        _row, day_btns = build_weekday_selector([0, 2, 4])
+        self.assertEqual(extract_selected_days(day_btns), [0, 2, 4])
+        for btn in day_btns:
+            btn.set_active(False)
+        self.assertEqual(extract_selected_days(day_btns), list(ALL_DAYS))
+
+        _srow, sched_btns = build_schedule_selector(["09:00", "14:00"], ["09:00"])
+        self.assertEqual(extract_selected_schedules(sched_btns), ["09:00"])
+        sched_btns["14:00"].set_active(True)
+        # All selected normalizes to [] ("Todos os horários")
+        self.assertEqual(extract_selected_schedules(sched_btns), [])
 
 
 if __name__ == "__main__":
