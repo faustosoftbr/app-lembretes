@@ -119,7 +119,28 @@ window {
 .day-pill {
     padding: 4px 8px;
     font-size: 12px;
+    font-weight: 600;
     min-width: 36px;
+    border-radius: 6px;
+    background-image: none;
+    background-color: #dc2626;
+    color: #ffffff;
+    border: 1px solid #b91c1c;
+}
+
+.day-pill:hover {
+    background-color: #b91c1c;
+}
+
+.day-pill:checked {
+    background-image: none;
+    background-color: #16a34a;
+    color: #ffffff;
+    border: 1px solid #15803d;
+}
+
+.day-pill:checked:hover {
+    background-color: #15803d;
 }
 
 .btn-finish {
@@ -392,16 +413,49 @@ class LembretesWindow(Gtk.ApplicationWindow):
         page.pack_end(footer, False, False, 0)
         return page
 
+    def _build_collapsible_card(
+        self, title: str, expanded: bool = False
+    ) -> tuple[Gtk.Box, Gtk.Box, Gtk.Revealer, Gtk.Button]:
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        card.get_style_context().add_class("card")
+
+        header_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        lbl = Gtk.Label(label=title, xalign=0)
+        lbl.get_style_context().add_class("header-title")
+        header_row.pack_start(lbl, True, True, 0)
+
+        toggle_btn = Gtk.Button(
+            label="Recolher ▲" if expanded else "Expandir ▼"
+        )
+        header_row.pack_end(toggle_btn, False, False, 0)
+        card.pack_start(header_row, False, False, 0)
+
+        revealer = Gtk.Revealer()
+        revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+        revealer.set_transition_duration(180)
+        revealer.set_reveal_child(expanded)
+
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        revealer.add(content)
+        card.pack_start(revealer, False, False, 0)
+
+        def on_toggle(_btn: Gtk.Button) -> None:
+            new_state = not revealer.get_reveal_child()
+            revealer.set_reveal_child(new_state)
+            toggle_btn.set_label("Recolher ▲" if new_state else "Expandir ▼")
+
+        toggle_btn.connect("clicked", on_toggle)
+        return card, content, revealer, toggle_btn
+
     def _build_manage_page(self) -> Gtk.Widget:
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
 
-        # Add new task card
-        add_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        add_card.get_style_context().add_class("card")
-
-        lbl_add = Gtk.Label(label="Novo Lembrete", xalign=0)
-        lbl_add.get_style_context().add_class("header-title")
-        add_card.pack_start(lbl_add, False, False, 0)
+        # Add new task card (collapsible)
+        add_card, add_body, self.add_revealer, self.add_toggle_btn = (
+            self._build_collapsible_card(
+                "Novo Lembrete", expanded=not self.tasks
+            )
+        )
 
         entry_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.new_task_entry = Gtk.Entry()
@@ -413,36 +467,35 @@ class LembretesWindow(Gtk.ApplicationWindow):
         add_btn.get_style_context().add_class("suggested-action")
         add_btn.connect("clicked", self._on_add_task)
         entry_row.pack_end(add_btn, False, False, 0)
-        add_card.pack_start(entry_row, False, False, 0)
+        add_body.pack_start(entry_row, False, False, 0)
 
         days_row, self.new_day_buttons = self._build_weekday_selector()
-        add_card.pack_start(days_row, False, False, 0)
+        add_body.pack_start(days_row, False, False, 0)
 
         lbl_task_sched = Gtk.Label(label="Horários de exibição:", xalign=0)
         lbl_task_sched.get_style_context().add_class("date-subtitle")
-        add_card.pack_start(lbl_task_sched, False, False, 0)
+        add_body.pack_start(lbl_task_sched, False, False, 0)
 
         self.new_task_sched_container = Gtk.Box(
             orientation=Gtk.Orientation.HORIZONTAL, spacing=4
         )
-        add_card.pack_start(self.new_task_sched_container, False, False, 0)
+        add_body.pack_start(self.new_task_sched_container, False, False, 0)
 
         page.pack_start(add_card, False, False, 0)
 
-        # Scheduled times card
-        sched_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        sched_card.get_style_context().add_class("card")
-
-        lbl_sched = Gtk.Label(label="Horários Programados", xalign=0)
-        lbl_sched.get_style_context().add_class("header-title")
-        sched_card.pack_start(lbl_sched, False, False, 0)
+        # Scheduled times card (collapsible)
+        sched_card, sched_body, self.sched_revealer, self.sched_toggle_btn = (
+            self._build_collapsible_card(
+                "Horários Programados", expanded=False
+            )
+        )
 
         self.boot_check = Gtk.CheckButton(
             label="Abrir também ao ligar o computador"
         )
         self.boot_check.set_active(self.config.open_on_boot)
         self.boot_check.connect("toggled", self._on_boot_toggled)
-        sched_card.pack_start(self.boot_check, False, False, 0)
+        sched_body.pack_start(self.boot_check, False, False, 0)
 
         sched_input_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self.hour_spin = Gtk.SpinButton.new_with_range(0, 23, 1)
@@ -464,13 +517,13 @@ class LembretesWindow(Gtk.ApplicationWindow):
         sched_input_row.pack_start(colon_lbl, False, False, 0)
         sched_input_row.pack_start(self.min_spin, False, False, 0)
         sched_input_row.pack_start(add_sched_btn, False, False, 0)
-        sched_card.pack_start(sched_input_row, False, False, 0)
+        sched_body.pack_start(sched_input_row, False, False, 0)
 
         sched_days_row, self.sched_day_buttons = self._build_weekday_selector()
-        sched_card.pack_start(sched_days_row, False, False, 0)
+        sched_body.pack_start(sched_days_row, False, False, 0)
 
         self.schedules_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        sched_card.pack_start(self.schedules_box, False, False, 0)
+        sched_body.pack_start(self.schedules_box, False, False, 0)
 
         page.pack_start(sched_card, False, False, 0)
 

@@ -204,6 +204,24 @@ class TestLembretesWindow(unittest.TestCase):
             self.assertEqual(due, ["snooze"])
             self.assertEqual(checker.last_snooze_slot, "09:00")
 
+    def test_collapsible_sections_toggle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = TaskStore(path=Path(tmp) / "tasks.json")
+            store.save_config(AppConfig(tasks=[Task(title="Exemplo")]))
+            win = LembretesWindow(store=store)
+
+            self.assertFalse(win.add_revealer.get_reveal_child())
+            self.assertEqual(win.add_toggle_btn.get_label(), "Expandir ▼")
+            win.add_toggle_btn.clicked()
+            self.assertTrue(win.add_revealer.get_reveal_child())
+            self.assertEqual(win.add_toggle_btn.get_label(), "Recolher ▲")
+            win.add_toggle_btn.clicked()
+            self.assertFalse(win.add_revealer.get_reveal_child())
+
+            self.assertFalse(win.sched_revealer.get_reveal_child())
+            win.sched_toggle_btn.clicked()
+            self.assertTrue(win.sched_revealer.get_reveal_child())
+
 
 if __name__ == "__main__":
     unittest.main()
