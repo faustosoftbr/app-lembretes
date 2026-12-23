@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.tmp
+.pytest_cache/
+.venv/
+
+# Security & secrets hygiene
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*credentials*
+*secret*
