@@ -165,6 +165,45 @@ class TestLembretesWindow(unittest.TestCase):
             win._on_snooze_clicked(None, 30)
             self.assertIsNotNone(store.load_config().snooze_until)
 
+    def test_per_reminder_schedule_slot_filtering_and_snooze_slot(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = TaskStore(path=Path(tmp) / "tasks.json")
+            t_all = Task(title="Sempre", schedule_times=[])
+            t_morning = Task(title="Manhã", schedule_times=["09:00"])
+            t_afternoon = Task(title="Tarde", schedule_times=["14:00"])
+            store.save_config(
+                AppConfig(
+                    tasks=[t_all, t_morning, t_afternoon],
+                    schedules=[
+                        ScheduleSlot(time="09:00"),
+                        ScheduleSlot(time="14:00"),
+                    ],
+                )
+            )
+
+            win_manual = LembretesWindow(store=store)
+            self.assertEqual(len(win_manual.today_tasks()), 3)
+
+            win_09 = LembretesWindow(store=store, active_slot="09:00")
+            self.assertEqual(
+                [t.title for t in win_09.today_tasks()], ["Sempre", "Manhã"]
+            )
+            self.assertEqual(t_morning.schedules_label(), "09:00")
+            self.assertEqual(t_all.schedules_label(), "Todos os horários")
+
+            win_09._on_snooze_clicked(None, 15)
+            loaded = store.load_config()
+            self.assertEqual(loaded.snooze_slot, "09:00")
+
+            checker = ScheduleChecker(
+                store, started_at=datetime.datetime(2026, 12, 23, 9, 0)
+            )
+            due = checker.check_due(
+                datetime.datetime.fromisoformat(loaded.snooze_until)
+            )
+            self.assertEqual(due, ["snooze"])
+            self.assertEqual(checker.last_snooze_slot, "09:00")
+
 
 if __name__ == "__main__":
     unittest.main()

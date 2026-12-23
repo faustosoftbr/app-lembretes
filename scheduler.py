@@ -69,13 +69,16 @@ class ScheduleChecker:
         config = self.store.load_config()
 
         due: List[str] = []
+        self.last_snooze_slot: str | None = None
         if config.snooze_until:
             try:
                 snooze_dt = datetime.datetime.fromisoformat(config.snooze_until)
             except ValueError:
                 snooze_dt = None
             if snooze_dt is not None and current >= snooze_dt:
+                self.last_snooze_slot = config.snooze_slot
                 config.snooze_until = None
+                config.snooze_slot = None
                 self.store.save_config(config)
                 due.append("snooze")
 
@@ -148,10 +151,16 @@ class SchedulerDaemon:
 
     def _launch_app(self, due_slots: List[str]) -> None:
         log_event("schedule_triggered", slots=due_slots)
-        subprocess.Popen(
-            [sys.executable, str(self.app_script)],
-            start_new_session=True,
+        cmd = [sys.executable, str(self.app_script)]
+        non_snooze = [s for s in due_slots if s != "snooze"]
+        active_slot = (
+            non_snooze[-1]
+            if non_snooze
+            else self.checker.last_snooze_slot
         )
+        if active_slot:
+            cmd.extend(["--slot", active_slot])
+        subprocess.Popen(cmd, start_new_session=True)
 
     def _on_shutdown_signal(self) -> bool:
         log_event("scheduler_stopped")

@@ -1,6 +1,6 @@
 [project]
 name = "app-lembretes"
-version = "1.0.0"
+version = "1.0.1"
 description = "Aplicativo de lembretes diários em GTK 3 com checklist obrigatória e agendamento"
 requires-python = ">=3.10"
 dependencies = [

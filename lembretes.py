@@ -24,8 +24,11 @@ from storage import (  # noqa: E402
     ScheduleSlot,
     Task,
     TaskStore,
+    normalize_time,
     sanitize_title,
 )
+
+__version__ = "1.0.1"
 
 APP_CSS = """
 window {
@@ -140,15 +143,69 @@ def format_pt_date(today: datetime.date) -> str:
     return f"{weekday}, {today.day} de {month}"
 
 
-class TaskEditDialog(Gtk.Dialog):
-    """Dialog for editing an existing reminder's title and active weekdays."""
+def build_schedule_selector(
+    available_schedules: List[str],
+    selected_schedules: List[str] | None = None,
+) -> tuple[Gtk.Box, dict[str, Gtk.ToggleButton]]:
+    """Build toggle pills for scheduled display times + a 'Todos' quick button."""
+    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+    buttons: dict[str, Gtk.ToggleButton] = {}
+    if not available_schedules:
+        lbl = Gtk.Label(
+            label="Nenhum horário programado (será exibido sempre).",
+            xalign=0,
+        )
+        lbl.get_style_context().add_class("date-subtitle")
+        row.pack_start(lbl, True, True, 0)
+        return row, buttons
 
-    def __init__(self, parent: Gtk.Window, task: Task) -> None:
+    active_set = (
+        set(selected_schedules)
+        if selected_schedules
+        else set(available_schedules)
+    )
+    for hhmm in available_schedules:
+        btn = Gtk.ToggleButton(label=hhmm)
+        btn.get_style_context().add_class("day-pill")
+        btn.set_active(hhmm in active_set)
+        row.pack_start(btn, False, False, 0)
+        buttons[hhmm] = btn
+
+    all_btn = Gtk.Button(label="Todos")
+    all_btn.connect(
+        "clicked",
+        lambda _b, btns=buttons: [b.set_active(True) for b in btns.values()],
+    )
+    row.pack_end(all_btn, False, False, 0)
+    return row, buttons
+
+
+def extract_selected_schedules(
+    buttons: dict[str, Gtk.ToggleButton],
+) -> List[str]:
+    """Return selected HH:MM times, or [] when all (or none) are selected."""
+    if not buttons:
+        return []
+    selected = sorted(hhmm for hhmm, btn in buttons.items() if btn.get_active())
+    if not selected or len(selected) == len(buttons):
+        return []
+    return selected
+
+
+class TaskEditDialog(Gtk.Dialog):
+    """Dialog for editing a reminder's title, weekdays, and display times."""
+
+    def __init__(
+        self,
+        parent: Gtk.Window,
+        task: Task,
+        available_schedules: List[str],
+    ) -> None:
         super().__init__(title="Editar Lembrete", transient_for=parent, flags=0)
         self.add_buttons(
             "Cancelar", Gtk.ResponseType.CANCEL, "Salvar", Gtk.ResponseType.OK
         )
-        self.set_default_size(380, -1)
+        self.set_default_size(400, -1)
         self.set_border_width(12)
 
         box = self.get_content_area()
@@ -180,6 +237,14 @@ class TaskEditDialog(Gtk.Dialog):
         btn_all.connect("clicked", self._on_select_all)
         box.pack_start(btn_all, False, False, 0)
 
+        lbl_sched = Gtk.Label(label="Horários de exibição:", xalign=0)
+        box.pack_start(lbl_sched, False, False, 4)
+
+        sched_row, self.schedule_buttons = build_schedule_selector(
+            available_schedules, task.schedule_times
+        )
+        box.pack_start(sched_row, False, False, 0)
+
         self.set_default_response(Gtk.ResponseType.OK)
         self.show_all()
 
@@ -187,11 +252,12 @@ class TaskEditDialog(Gtk.Dialog):
         for btn in self.day_buttons:
             btn.set_active(True)
 
-    def get_values(self) -> tuple[str, List[int]]:
-        """Return the edited title and selected weekday indices."""
+    def get_values(self) -> tuple[str, List[int], List[str]]:
+        """Return the edited title, selected weekday indices, and display times."""
         title = self.entry.get_text().strip()
         days = [i for i, b in enumerate(self.day_buttons) if b.get_active()]
-        return title, (days or list(ALL_DAYS))
+        schedule_times = extract_selected_schedules(self.schedule_buttons)
+        return title, (days or list(ALL_DAYS)), schedule_times
 
 
 class LembretesWindow(Gtk.ApplicationWindow):
@@ -202,19 +268,28 @@ class LembretesWindow(Gtk.ApplicationWindow):
         store: TaskStore,
         start_in_manage: bool = False,
         application: Gtk.Application | None = None,
+        active_slot: str | None = None,
     ) -> None:
         if application is not None:
             super().__init__(application=application, title="Lembretes do Dia")
         else:
             super().__init__(title="Lembretes do Dia")
         self.store = store
+        self.active_slot: str | None = (
+            normalize_time(active_slot) if isinstance(active_slot, str) else None
+        )
         self.config: AppConfig = self.store.load_config()
-        if self.config.snooze_until is not None:
+        if (
+            self.config.snooze_until is not None
+            or self.config.snooze_slot is not None
+        ):
             self.config.snooze_until = None
+            self.config.snooze_slot = None
             self.store.save_config(self.config)
         self.tasks: List[Task] = self.config.tasks
         self.checked_ids: Set[str] = set()
         self._alert_timeout_id: int | None = None
+        self.new_task_schedule_buttons: dict[str, Gtk.ToggleButton] = {}
 
         self.set_default_size(520, 600)
         self.set_position(Gtk.WindowPosition.CENTER)
@@ -243,15 +318,15 @@ class LembretesWindow(Gtk.ApplicationWindow):
         )
 
     def _build_ui(self) -> None:
-        header = Gtk.HeaderBar()
-        header.set_title("Lembretes do Dia")
-        header.set_subtitle(format_pt_date(datetime.date.today()))
-        header.set_show_close_button(True)
+        self.header = Gtk.HeaderBar()
+        self.header.set_title("Lembretes do Dia")
+        self._update_header_subtitle()
+        self.header.set_show_close_button(True)
 
         self.nav_btn = Gtk.Button(label="Gerenciar Lembretes")
         self.nav_btn.connect("clicked", self._on_toggle_view)
-        header.pack_end(self.nav_btn)
-        self.set_titlebar(header)
+        self.header.pack_end(self.nav_btn)
+        self.set_titlebar(self.header)
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         root.set_border_width(16)
@@ -343,6 +418,15 @@ class LembretesWindow(Gtk.ApplicationWindow):
         days_row, self.new_day_buttons = self._build_weekday_selector()
         add_card.pack_start(days_row, False, False, 0)
 
+        lbl_task_sched = Gtk.Label(label="Horários de exibição:", xalign=0)
+        lbl_task_sched.get_style_context().add_class("date-subtitle")
+        add_card.pack_start(lbl_task_sched, False, False, 0)
+
+        self.new_task_sched_container = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=4
+        )
+        add_card.pack_start(self.new_task_sched_container, False, False, 0)
+
         page.pack_start(add_card, False, False, 0)
 
         # Scheduled times card
@@ -403,10 +487,30 @@ class LembretesWindow(Gtk.ApplicationWindow):
     # Logic & state helpers
     # ------------------------------------------------------------------
 
+    def _update_header_subtitle(self) -> None:
+        base = format_pt_date(datetime.date.today())
+        if self.active_slot:
+            self.header.set_subtitle(f"{base}  •  Horário: {self.active_slot}")
+        else:
+            self.header.set_subtitle(base)
+
+    def set_active_slot(self, slot_time: str | None) -> None:
+        """Update the active scheduled slot filter and refresh the checklist."""
+        self.active_slot = (
+            normalize_time(slot_time) if isinstance(slot_time, str) else None
+        )
+        self._update_header_subtitle()
+        self._refresh_all()
+
     def today_tasks(self) -> List[Task]:
-        """Return tasks scheduled for today's weekday."""
+        """Return tasks scheduled for today's weekday and active slot."""
         weekday = datetime.date.today().weekday()
-        return [t for t in self.tasks if t.applies_to_weekday(weekday)]
+        return [
+            t
+            for t in self.tasks
+            if t.applies_to_weekday(weekday)
+            and t.applies_to_slot(self.active_slot)
+        ]
 
     def is_locked(self) -> bool:
         """Return True if today has pending unchecked tasks."""
@@ -433,7 +537,18 @@ class LembretesWindow(Gtk.ApplicationWindow):
         self._refresh_checklist()
         self._refresh_manage_list()
         self._refresh_schedules_list()
+        self._refresh_new_task_schedules()
         self._apply_window_lock_state()
+
+    def _refresh_new_task_schedules(self) -> None:
+        for child in self.new_task_sched_container.get_children():
+            self.new_task_sched_container.remove(child)
+        available = [s.time for s in self.config.schedules]
+        row, self.new_task_schedule_buttons = build_schedule_selector(
+            available, None
+        )
+        self.new_task_sched_container.pack_start(row, True, True, 0)
+        self.new_task_sched_container.show_all()
 
     def _save_all_config(self) -> None:
         self.config.tasks = self.tasks
@@ -593,8 +708,11 @@ class LembretesWindow(Gtk.ApplicationWindow):
 
         badge = Gtk.Label(label=task.days_label(), xalign=0)
         badge.get_style_context().add_class("badge")
-        badge_wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        sched_badge = Gtk.Label(label=task.schedules_label(), xalign=0)
+        sched_badge.get_style_context().add_class("badge")
+        badge_wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         badge_wrap.pack_start(badge, False, False, 0)
+        badge_wrap.pack_start(sched_badge, False, False, 0)
         info_box.pack_start(badge_wrap, False, False, 0)
 
         row.pack_start(info_box, True, True, 0)
@@ -668,6 +786,7 @@ class LembretesWindow(Gtk.ApplicationWindow):
     def _on_snooze_clicked(self, _btn: Gtk.Button, minutes: int) -> None:
         target = datetime.datetime.now() + datetime.timedelta(minutes=minutes)
         self.config.snooze_until = target.isoformat(timespec="seconds")
+        self.config.snooze_slot = self.active_slot
         self._save_all_config()
         self.destroy()
 
@@ -722,6 +841,7 @@ class LembretesWindow(Gtk.ApplicationWindow):
         self.config.schedules.sort(key=lambda s: s.time)
         self._save_all_config()
         self._refresh_schedules_list()
+        self._refresh_new_task_schedules()
 
     def _on_remove_schedule(self, _btn: Gtk.Button, hhmm: str) -> None:
         self.config.schedules = [
@@ -729,13 +849,21 @@ class LembretesWindow(Gtk.ApplicationWindow):
         ]
         self._save_all_config()
         self._refresh_schedules_list()
+        self._refresh_new_task_schedules()
 
     def _on_add_task(self, _widget: Gtk.Widget) -> None:
         title = sanitize_title(self.new_task_entry.get_text())
         if not title:
             return
         days = [i for i, b in enumerate(self.new_day_buttons) if b.get_active()]
-        task = Task(title=title, days=days or list(ALL_DAYS))
+        schedule_times = extract_selected_schedules(
+            self.new_task_schedule_buttons
+        )
+        task = Task(
+            title=title,
+            days=days or list(ALL_DAYS),
+            schedule_times=schedule_times,
+        )
         self.tasks.append(task)
         self._save_all_config()
         self.new_task_entry.set_text("")
@@ -745,14 +873,16 @@ class LembretesWindow(Gtk.ApplicationWindow):
         task = next((t for t in self.tasks if t.id == task_id), None)
         if task is None:
             return
-        dialog = TaskEditDialog(self, task)
+        available = [s.time for s in self.config.schedules]
+        dialog = TaskEditDialog(self, task, available)
         response = dialog.run()
         if response == Gtk.ResponseType.OK:
-            raw_title, new_days = dialog.get_values()
+            raw_title, new_days, new_schedule_times = dialog.get_values()
             new_title = sanitize_title(raw_title)
             if new_title:
                 task.title = new_title
                 task.days = new_days
+                task.schedule_times = new_schedule_times
                 self._save_all_config()
                 self._refresh_all()
         dialog.destroy()
@@ -775,18 +905,23 @@ class LembretesApplication(Gtk.Application):
         self.store = store
         self.window: LembretesWindow | None = None
         self.start_in_manage = False
+        self.active_slot: str | None = None
 
     def do_command_line(self, command_line: Gio.ApplicationCommandLine) -> int:
         argv = command_line.get_arguments()[1:]
         parser = argparse.ArgumentParser(add_help=False)
         parser.add_argument("--manage", action="store_true")
         parser.add_argument("--on-boot", action="store_true")
+        parser.add_argument("--slot", type=str, default=None)
         args, _unknown = parser.parse_known_args(argv)
 
         if args.on_boot and not self.store.load_config().open_on_boot:
             return 0
 
         self.start_in_manage = args.manage
+        self.active_slot = (
+            normalize_time(args.slot) if isinstance(args.slot, str) else None
+        )
         self.activate()
         return 0
 
@@ -796,6 +931,7 @@ class LembretesApplication(Gtk.Application):
                 store=self.store,
                 start_in_manage=self.start_in_manage,
                 application=self,
+                active_slot=self.active_slot,
             )
             self.window.show_all()
             self.window._update_status_footer(
@@ -807,6 +943,7 @@ class LembretesApplication(Gtk.Application):
                 ),
             )
         else:
+            self.window.set_active_slot(self.active_slot)
             if self.start_in_manage:
                 self.window._switch_to_manage()
             else:

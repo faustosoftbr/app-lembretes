@@ -73,6 +73,19 @@ def format_days_label(days: List[int]) -> str:
     return ", ".join(DAY_NAMES_SHORT[d] for d in ordered)
 
 
+def normalize_schedule_times(raw_times: object) -> List[str]:
+    """Normalize an iterable of HH:MM strings, returning sorted unique values."""
+    if not isinstance(raw_times, (list, tuple, set)):
+        return []
+    times: set[str] = set()
+    for item in raw_times:
+        if isinstance(item, str):
+            norm = normalize_time(item)
+            if norm is not None:
+                times.add(norm)
+    return sorted(times)
+
+
 @dataclass
 class Task:
     """Represents a recurring daily or weekday-specific reminder."""
@@ -80,14 +93,27 @@ class Task:
     title: str
     days: List[int] = field(default_factory=lambda: list(ALL_DAYS))
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+    schedule_times: List[str] = field(default_factory=list)
 
     def applies_to_weekday(self, weekday: int) -> bool:
         """Return True if this task should appear on the given weekday (0=Mon..6=Sun)."""
         return not self.days or weekday in self.days
 
+    def applies_to_slot(self, slot_time: str | None) -> bool:
+        """Return True if this task should appear for the given scheduled HH:MM slot."""
+        if slot_time is None or not self.schedule_times:
+            return True
+        return slot_time in self.schedule_times
+
     def days_label(self) -> str:
         """Return a human-readable Portuguese label for active weekdays."""
         return format_days_label(self.days)
+
+    def schedules_label(self) -> str:
+        """Return a human-readable Portuguese label for active display times."""
+        if not self.schedule_times:
+            return "Todos os horários"
+        return ", ".join(sorted(self.schedule_times))
 
 
 @dataclass
@@ -125,6 +151,7 @@ class AppConfig:
     schedules: List[ScheduleSlot] = field(default_factory=list)
     open_on_boot: bool = False
     snooze_until: str | None = None
+    snooze_slot: str | None = None
 
 
 def _parse_snooze_until(value: object) -> str | None:
@@ -196,8 +223,18 @@ class TaskStore:
             if not title:
                 continue
             days = normalize_days(item.get("days", ALL_DAYS))
+            schedule_times = normalize_schedule_times(
+                item.get("schedule_times", [])
+            )
             task_id = str(item.get("id") or uuid.uuid4().hex[:12])
-            tasks.append(Task(id=task_id, title=title, days=days))
+            tasks.append(
+                Task(
+                    id=task_id,
+                    title=title,
+                    days=days,
+                    schedule_times=schedule_times,
+                )
+            )
 
         raw_schedules = [
             slot
@@ -207,22 +244,35 @@ class TaskStore:
         schedules = _dedupe_schedules(raw_schedules)
         open_on_boot = bool(raw.get("open_on_boot", False))
         snooze_until = _parse_snooze_until(raw.get("snooze_until"))
+        raw_snooze_slot = raw.get("snooze_slot")
+        snooze_slot = (
+            normalize_time(raw_snooze_slot)
+            if isinstance(raw_snooze_slot, str)
+            else None
+        )
         return AppConfig(
             tasks=tasks,
             schedules=schedules,
             open_on_boot=open_on_boot,
             snooze_until=snooze_until,
+            snooze_slot=snooze_slot,
         )
 
     def save_config(self, config: AppConfig) -> None:
         """Persist full application config atomically to disk."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         schedules = _dedupe_schedules(config.schedules)
+        snooze_slot = (
+            normalize_time(config.snooze_slot)
+            if isinstance(config.snooze_slot, str)
+            else None
+        )
         payload = {
             "tasks": [asdict(t) for t in config.tasks],
             "schedules": [asdict(s) for s in schedules],
             "open_on_boot": bool(config.open_on_boot),
             "snooze_until": _parse_snooze_until(config.snooze_until),
+            "snooze_slot": snooze_slot,
         }
         tmp_path = self.path.with_suffix(".tmp")
         tmp_path.write_text(
