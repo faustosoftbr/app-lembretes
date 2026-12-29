@@ -25,7 +25,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends python3-gi gir1.2-gtk-3.0 xvfb
 
       - name: Compile check
-        run: python3 -m py_compile storage.py scheduler.py lembretes.py test_lembretes.py
+        run: python3 -m py_compile storage.py scheduler_core.py for-linux/lembretes.py for-linux/scheduler.py for-windows/lembretes.py for-windows/scheduler.py test_lembretes.py
 
       - name: Run unit tests
         run: xvfb-run -a python3 -m unittest test_lembretes.py -v

@@ -165,8 +165,19 @@ def _parse_snooze_until(value: object) -> str | None:
     return value.strip()
 
 
+def format_pt_date(today: datetime.date) -> str:
+    """Format date as 'Segunda-feira, 15 de Dezembro'."""
+    weekday = DAY_NAMES_FULL[today.weekday()]
+    month = MONTH_NAMES[today.month - 1]
+    return f"{weekday}, {today.day} de {month}"
+
+
 def default_data_path() -> Path:
-    """Return the XDG config path for storing tasks."""
+    """Return the platform-appropriate config path for storing tasks."""
+    if os.name == "nt":
+        appdata = os.environ.get("APPDATA")
+        base = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
+        return base / "app-lembretes" / "tasks.json"
     config_home = os.environ.get("XDG_CONFIG_HOME")
     base = Path(config_home) if config_home else Path.home() / ".config"
     return base / "app-lembretes" / "tasks.json"

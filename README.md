@@ -1,23 +1,17 @@
 # Lembretes do Dia
 
-Aplicativo desktop em Python + GTK 3 (XFCE/Linux) que exibe uma checklist diária de lembretes nos horários e dias da semana configurados.
+Aplicativo desktop multiplataforma (**Linux** e **Windows**) que exibe uma checklist diária de lembretes nos horários e dias da semana configurados, com bloqueio até a conclusão ou adiamento (`+15 min` / `+30 min`).
 
-## Arquitetura
+## Estrutura do Projeto
 
-- `storage.py`: Camada de persistência atômica em `~/.config/app-lembretes/tasks.json` com validação de entrada ([`TaskStore`](file:///home/fausto/Documentos/App%20Lembretes/storage.py)).
-- `scheduler.py`: Daemon em segundo plano que monitora horários programados, adiamentos (*snooze*) e retorno da suspensão via D-Bus (`PrepareForSleep`), emitindo logs estruturados em JSON na `stdout` e tratando `SIGTERM`/`SIGINT`.
-- `lembretes.py`: Interface GTK 3 de instância única ([`LembretesApplication`](file:///home/fausto/Documentos/App%20Lembretes/lembretes.py)) com bloqueio de fechamento/minimização até a conclusão da checklist ou adiamento (`+15 min` / `+30 min`).
-- `test_lembretes.py`: Testes automatizados de persistência, agendador e interface.
+- `storage.py`: Camada de persistência compartilhada (`~/.config/app-lembretes/tasks.json` no Linux e `%APPDATA%\app-lembretes\tasks.json` no Windows).
+- `scheduler_core.py`: Lógica compartilhada de agendamento por horário, dia da semana, adiamento (*snooze*) e retorno da suspensão.
+- `for-linux/`: Versão **Linux / XFCE** em **GTK 3** + D-Bus (`PrepareForSleep`). Veja [for-linux/README.md](for-linux/README.md).
+- `for-windows/`: Versão **Windows** em **Tkinter** (sem dependências externas) + instalador de inicialização automática. Veja [for-windows/README.md](for-windows/README.md).
+- `test_lembretes.py`: Testes automatizados.
 
-## Execução
+## Testes
 
 ```bash
-# Abrir checklist do dia
-python3 lembretes.py
-
-# Abrir direto em Gerenciar Lembretes
-python3 lembretes.py --manage
-
-# Executar suíte de testes
 python3 -m unittest test_lembretes.py -v
 ```

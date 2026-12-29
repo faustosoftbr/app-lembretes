@@ -7,9 +7,14 @@ import argparse
 import datetime
 import html
 import sys
+from pathlib import Path
 from typing import List, Set
 
-import gi
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+import gi  # noqa: E402
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
@@ -17,13 +22,12 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from storage import (  # noqa: E402
     ALL_DAYS,
-    DAY_NAMES_FULL,
     DAY_NAMES_SHORT,
-    MONTH_NAMES,
     AppConfig,
     ScheduleSlot,
     Task,
     TaskStore,
+    format_pt_date,
     normalize_time,
     sanitize_title,
 )
@@ -155,13 +159,6 @@ window {
     background-color: #15803d;
 }
 """
-
-
-def format_pt_date(today: datetime.date) -> str:
-    """Format date as 'Segunda-feira, 15 de Dezembro'."""
-    weekday = DAY_NAMES_FULL[today.weekday()]
-    month = MONTH_NAMES[today.month - 1]
-    return f"{weekday}, {today.day} de {month}"
 
 
 def build_weekday_selector(

@@ -1,19 +1,27 @@
 """Tests for storage, schedule checker, and checklist lock logic."""
 
 import datetime
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from lembretes import (
+ROOT_DIR = Path(__file__).resolve().parent
+LINUX_DIR = ROOT_DIR / "for-linux"
+WINDOWS_DIR = ROOT_DIR / "for-windows"
+for p in (str(ROOT_DIR), str(LINUX_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+from lembretes import (  # noqa: E402
     LembretesWindow,
     build_schedule_selector,
     build_weekday_selector,
     extract_selected_days,
     extract_selected_schedules,
 )
-from scheduler import ScheduleChecker
-from storage import (
+from scheduler_core import ScheduleChecker  # noqa: E402
+from storage import (  # noqa: E402
     ALL_DAYS,
     MAX_TITLE_LENGTH,
     AppConfig,
@@ -201,12 +209,9 @@ class TestLembretesWindow(unittest.TestCase):
             loaded = store.load_config()
             self.assertEqual(loaded.snooze_slot, "09:00")
 
-            checker = ScheduleChecker(
-                store, started_at=datetime.datetime(2026, 12, 23, 9, 0)
-            )
-            due = checker.check_due(
-                datetime.datetime.fromisoformat(loaded.snooze_until)
-            )
+            snooze_dt = datetime.datetime.fromisoformat(loaded.snooze_until)
+            checker = ScheduleChecker(store, started_at=snooze_dt)
+            due = checker.check_due(snooze_dt)
             self.assertEqual(due, ["snooze"])
             self.assertEqual(checker.last_snooze_slot, "09:00")
 
@@ -240,6 +245,22 @@ class TestLembretesWindow(unittest.TestCase):
         sched_btns["14:00"].set_active(True)
         # All selected normalizes to [] ("Todos os horários")
         self.assertEqual(extract_selected_schedules(sched_btns), [])
+
+    def test_windows_scheduler_module_loads(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "win_scheduler", WINDOWS_DIR / "scheduler.py"
+        )
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = TaskStore(path=Path(tmp) / "tasks.json")
+            daemon = mod.WindowsSchedulerDaemon(store=store, poll_seconds=15)
+            self.assertTrue(daemon.app_script.name == "lembretes.py")
+            self.assertEqual(daemon.app_script.parent.name, "for-windows")
 
 
 if __name__ == "__main__":
