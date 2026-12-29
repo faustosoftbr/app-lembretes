@@ -261,6 +261,8 @@ class TestLembretesWindow(unittest.TestCase):
             daemon = mod.WindowsSchedulerDaemon(store=store, poll_seconds=15)
             self.assertTrue(daemon.app_script.name == "lembretes.py")
             self.assertEqual(daemon.app_script.parent.name, "for-windows")
+            cmd = daemon._build_launch_command(["09:00"])
+            self.assertEqual(cmd[-2:], ["--slot", "09:00"])
 
 
 if __name__ == "__main__":

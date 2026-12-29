@@ -31,7 +31,7 @@ from storage import (  # noqa: E402
     sanitize_title,
 )
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 IPC_PORT = 47832
 
 BG_APP = "#f4f6f9"

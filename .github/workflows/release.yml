@@ -13,29 +13,69 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  release:
+  build-source-archives:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build Linux and Windows release archives
+      - name: Build Linux and Windows source archives
         run: |
-          mkdir -p dist/linux/app-lembretes dist/windows/app-lembretes
+          mkdir -p dist/linux/app-lembretes dist/windows/app-lembretes out
 
           cp storage.py scheduler_core.py pyproject.toml README.md dist/linux/app-lembretes/
           cp -r for-linux dist/linux/app-lembretes/
-          tar -czf "dist/app-lembretes-linux-${GITHUB_REF_NAME}.tar.gz" -C dist/linux app-lembretes
+          tar -czf "out/app-lembretes-linux-${GITHUB_REF_NAME}.tar.gz" -C dist/linux app-lembretes
 
           cp storage.py scheduler_core.py pyproject.toml README.md dist/windows/app-lembretes/
           cp -r for-windows dist/windows/app-lembretes/
-          (cd dist/windows && zip -r "../app-lembretes-windows-${GITHUB_REF_NAME}.zip" app-lembretes)
+          (cd dist/windows && zip -r "../../out/app-lembretes-windows-src-${GITHUB_REF_NAME}.zip" app-lembretes)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-archives
+          path: out/*
+
+  build-windows-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyInstaller
+        run: python -m pip install --upgrade pip pyinstaller
+
+      - name: Build Windows executables
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name AppLembretes --paths . for-windows/lembretes.py
+          pyinstaller --noconfirm --onefile --windowed --name AppLembretes-Scheduler --paths . for-windows/scheduler.py
+          New-Item -ItemType Directory -Force -Path dist/pkg | Out-Null
+          Copy-Item dist/AppLembretes.exe dist/pkg/
+          Copy-Item dist/AppLembretes-Scheduler.exe dist/pkg/
+          Copy-Item for-windows/install_autostart.bat dist/pkg/
+          Copy-Item for-windows/README.md dist/pkg/
+          Compress-Archive -Path dist/pkg/* -DestinationPath "dist/app-lembretes-windows-exe-${env:GITHUB_REF_NAME}.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-exe
+          path: dist/app-lembretes-windows-exe-*.zip
+
+  publish-release:
+    needs: [build-source-archives, build-windows-exe]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" \
-            "dist/app-lembretes-linux-${GITHUB_REF_NAME}.tar.gz" \
-            "dist/app-lembretes-windows-${GITHUB_REF_NAME}.zip" \
+          gh release create "${GITHUB_REF_NAME}" artifacts/* \
             --title "App Lembretes ${GITHUB_REF_NAME}" \
-            --notes "Inclui as duas versões empacotadas: **Linux (`for-linux`)** e **Windows (`for-windows`)**."
+            --notes "Inclui pacotes **Linux (`tar.gz`)**, **Windows código-fonte (`zip`)** e **Windows executável `.exe` (`windows-exe.zip`)**."

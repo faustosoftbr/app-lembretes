@@ -36,7 +36,10 @@ class WindowsSchedulerDaemon:
     def __init__(self, store: TaskStore, poll_seconds: int = 15) -> None:
         self.checker = ScheduleChecker(store)
         self.poll_seconds = poll_seconds
-        self.app_script = Path(__file__).resolve().with_name("lembretes.py")
+        if getattr(sys, "frozen", False):
+            self.app_script = Path(sys.executable).resolve().with_name("AppLembretes.exe")
+        else:
+            self.app_script = Path(__file__).resolve().with_name("lembretes.py")
         self._running = True
         self._last_monotonic = time.monotonic()
 
@@ -45,9 +48,11 @@ class WindowsSchedulerDaemon:
             log_event("scheduler_stopped")
             self._running = False
 
-    def _launch_app(self, due_slots: List[str]) -> None:
-        log_event("schedule_triggered", slots=due_slots)
-        cmd = [resolve_pythonw_executable(), str(self.app_script)]
+    def _build_launch_command(self, due_slots: List[str]) -> List[str]:
+        if getattr(sys, "frozen", False):
+            cmd = [str(self.app_script)]
+        else:
+            cmd = [resolve_pythonw_executable(), str(self.app_script)]
         non_snooze = [s for s in due_slots if s != "snooze"]
         active_slot = (
             non_snooze[-1]
@@ -56,6 +61,11 @@ class WindowsSchedulerDaemon:
         )
         if active_slot:
             cmd.extend(["--slot", active_slot])
+        return cmd
+
+    def _launch_app(self, due_slots: List[str]) -> None:
+        log_event("schedule_triggered", slots=due_slots)
+        cmd = self._build_launch_command(due_slots)
 
         kwargs: dict[str, object] = {}
         if os.name == "nt":
