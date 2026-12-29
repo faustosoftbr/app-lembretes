@@ -1,0 +1,41 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Linux and Windows release archives
+        run: |
+          mkdir -p dist/linux/app-lembretes dist/windows/app-lembretes
+
+          cp storage.py scheduler_core.py pyproject.toml README.md dist/linux/app-lembretes/
+          cp -r for-linux dist/linux/app-lembretes/
+          tar -czf "dist/app-lembretes-linux-${GITHUB_REF_NAME}.tar.gz" -C dist/linux app-lembretes
+
+          cp storage.py scheduler_core.py pyproject.toml README.md dist/windows/app-lembretes/
+          cp -r for-windows dist/windows/app-lembretes/
+          (cd dist/windows && zip -r "../app-lembretes-windows-${GITHUB_REF_NAME}.zip" app-lembretes)
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            "dist/app-lembretes-linux-${GITHUB_REF_NAME}.tar.gz" \
+            "dist/app-lembretes-windows-${GITHUB_REF_NAME}.zip" \
+            --title "App Lembretes ${GITHUB_REF_NAME}" \
+            --notes "Inclui as duas versões empacotadas: **Linux (`for-linux`)** e **Windows (`for-windows`)**."
