@@ -77,5 +77,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release create "${GITHUB_REF_NAME}" artifacts/* \
+            --repo "${GITHUB_REPOSITORY}" \
             --title "App Lembretes ${GITHUB_REF_NAME}" \
             --notes "Inclui pacotes **Linux (`tar.gz`)**, **Windows código-fonte (`zip`)** e **Windows executável `.exe` (`windows-exe.zip`)**."

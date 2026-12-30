@@ -32,7 +32,7 @@ from storage import (  # noqa: E402
     sanitize_title,
 )
 
-__version__ = "1.1.1"
+__version__ = "1.1.2"
 
 APP_CSS = """
 window {
